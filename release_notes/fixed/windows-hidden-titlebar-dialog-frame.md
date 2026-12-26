@@ -1,0 +1,1 @@
+gpui_platform_windows: Remove the visible dialog-modal frame band from dialogs with a hidden self-drawn titlebar while keeping the resizable frame metrics used by the window-placement and hit-testing code.

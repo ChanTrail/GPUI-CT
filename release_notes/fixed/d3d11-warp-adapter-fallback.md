@@ -1,0 +1,1 @@
+gpui_renderer_d3d11: When no DXGI hardware adapter is available, Windows windowed and headless rendering now falls back to the WARP software adapter instead of failing during startup. Hardware adapters still request D3D11 video-device support; WARP omits that flag because WARP rejects it.

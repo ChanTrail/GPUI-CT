@@ -1,0 +1,1 @@
+gpui: Add low-level `on_mouse_down_all`, `on_mouse_move_all` and `on_mouse_up_all` element listeners plus automatic nested priorities for `deferred` elements, so drag handles and stacked popovers can make their own phase, hit-region and z-order decisions without allocating global priorities. `Styled::refine_style` also composes an existing `StyleRefinement` in builder chains.

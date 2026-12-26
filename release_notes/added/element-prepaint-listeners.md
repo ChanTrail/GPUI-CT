@@ -1,0 +1,1 @@
+gpui: Add `on_prepaint` element listeners carrying measured `bounds` and `content_size`, restoring a lightweight geometry-probe hook for coordinate conversion, overlay clamping and layout instrumentation without a custom element.

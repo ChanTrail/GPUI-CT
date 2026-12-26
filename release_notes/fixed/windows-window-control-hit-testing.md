@@ -1,0 +1,1 @@
+gpui, gpui_platform_windows: Preserve window-control hitboxes when cached content is replayed and resolve native hit-test points in topmost-first order, so custom minimize, maximize and close controls remain clickable in reused or overlapping content.

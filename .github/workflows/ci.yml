@@ -1,0 +1,319 @@
+# GPUI-CT 五平台持续集成 / GPUI-CT five-platform continuous integration.
+#
+# 下游补丁仓库的质量门：格式、文档与 release-note 体系集中检查；
+# 五个桌面本家 runner 执行真实编译、Clippy 与测试。这不是上游 zed
+# 完整基础设施的恢复，而是适合本仓库的最小必要守卫。 / Quality gate
+# for the downstream patch repository: formatting, documentation and the
+# release-note system are checked once, while five native desktop runners
+# perform real compilation, Clippy and tests. This is not a restoration of
+# upstream zed's full infrastructure, but the minimal necessary guard for
+# this repository.
+
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpui-ct-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+
+jobs:
+  # 平台无关的质量门集中运行一次，避免在五平台矩阵中重复消耗。 /
+  # Platform-independent quality gates run once instead of being repeated
+  # across the five-platform matrix.
+  quality:
+    name: Quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.101.0
+          components: rustfmt, clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install Linux system dependencies
+        run: |
+          for attempt in 1 2 3; do
+            if sudo apt-get update; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "apt-get update failed after $attempt attempts" >&2
+              exit 1
+            fi
+            echo "apt-get update failed (attempt $attempt), retrying in 30s..."
+            sleep 30
+          done
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            libfontconfig-dev \
+            libwayland-dev \
+            libx11-xcb-dev \
+            libxcb-randr0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            mesa-vulkan-drivers \
+            pkg-config
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      # `--all-features` 会把 bench-support 与 test-support 同时打开，
+      # 单独核验前者不会暗中引入后者，保持基准构建贴近应用消费方式。 /
+      # `--all-features` enables bench-support and test-support together,
+      # so separately verify that the former does not implicitly enable the
+      # latter and keep benchmark builds close to application consumption.
+      - name: Check bench-support feature boundary
+        shell: bash
+        run: |
+          feature_tree=$(cargo tree --locked -p gpui_platform --features bench-support -e normal,build,dev,features)
+          if grep -F 'feature "test-support"' <<< "$feature_tree"; then
+            echo 'gpui_platform/bench-support must not enable test-support.' >&2
+            exit 1
+          fi
+
+      # release-note fragment 体系是 GPUI-CT 补丁契约的一部分，校验脚本
+      # 与其单元测试都必须通过。 / The release-note fragment system is part
+      # of GPUI-CT's patch contract, so both its validator and unit tests
+      # must pass.
+      - name: Validate release notes
+        run: |
+          node script/release-notes check
+          node --test script/lib/release-notes.test.mjs
+
+      - name: Build API documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --workspace --no-deps
+
+  # 五个本家平台分别编译并测试。cfg(target_os)/cfg(target_arch) 分支只有
+  # 在本家 runner 上才会真实覆盖。 / compile and test on five native
+  # platforms. cfg(target_os)/cfg(target_arch) branches are genuinely covered
+  # only on their native runners.
+  native:
+    name: Native (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows/macOS 固定到上游真实测试的 runner 主版本；`latest` 会随
+          # 图像迁移改变窗口、图形与输入行为，使本已依赖桌面的集成测试变成
+          # 无提示的移动目标。 / Pin Windows/macOS to the runner major versions
+          # upstream genuinely tests; `latest` silently changes windowing,
+          # graphics and input behavior as images migrate, turning desktop-dependent
+          # integration tests into a moving target.
+          - platform: windows-x86_64
+            runner: windows-2022
+            window_manager: '1'
+          - platform: windows-arm64
+            runner: windows-11-arm
+            window_manager: '1'
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            window_manager: ''
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            window_manager: ''
+          - platform: macos-arm64
+            runner: macos-15
+            window_manager: '1'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.101.0
+          components: rustfmt, clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      # GPUI 的上游测试契约以 nextest 的进程隔离为前提；桌面平台的窗口与
+      # 实体泄漏测试尤其不能共用同一测试进程。 / GPUI's upstream test
+      # contract assumes nextest process isolation; desktop window and entity
+      # leak tests in particular must not share one test process.
+      - name: Install nextest
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037
+        with:
+          tool: nextest@0.9.154
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          for attempt in 1 2 3; do
+            if sudo apt-get update; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "apt-get update failed after $attempt attempts" >&2
+              exit 1
+            fi
+            echo "apt-get update failed (attempt $attempt), retrying in 30s..."
+            sleep 30
+          done
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            libfontconfig-dev \
+            libwayland-dev \
+            libx11-xcb-dev \
+            libxcb-randr0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            mesa-vulkan-drivers \
+            pkg-config
+
+      # Linux 窗口集成测试使用私有 Xvfb/Openbox 与 headless Sway，避免依赖
+      # runner 宿主机显示服务器，也让 X11/Wayland 两后端互相隔离。 / Linux
+      # window integration tests use private Xvfb/Openbox and headless Sway
+      # instances, avoiding any dependence on the runner host's display server
+      # and isolating the X11/Wayland backends from each other.
+      - name: Install Linux window-test compositors
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            openbox \
+            sway \
+            wl-clipboard \
+            wtype \
+            x11-utils \
+            x11-xkb-utils \
+            xauth \
+            xclip \
+            xdotool \
+            xvfb
+
+      # 先按应用真实消费方式检查工作区；dev-dependencies 与测试特性不混入。
+      # / Check the workspace first as applications consume it, without
+      # dev-dependencies or test features leaking in.
+      - name: Check workspace as applications build it
+        run: cargo check --locked --workspace
+
+      # Linux 双后端分别单独检查，避免默认全开时互相掩盖条件编译破坏。 /
+      # The two Linux backends are checked in isolation so enabling both by
+      # default cannot mask a conditional-compilation break in either one.
+      - name: Check X11 backend in isolation
+        if: runner.os == 'Linux'
+        run: cargo check --locked -p gpui_platform --no-default-features --features x11
+
+      - name: Check Wayland backend in isolation
+        if: runner.os == 'Linux'
+        run: cargo check --locked -p gpui_platform --no-default-features --features wayland
+
+      # Windows 无默认特性契约来自上游原生 CI，守护平台门面最小配置。 /
+      # The Windows no-default-features contract comes from upstream native CI
+      # and guards the platform facade's minimal configuration.
+      - name: Check Windows backend without default features
+        if: runner.os == 'Windows'
+        run: cargo check --locked -p gpui_platform --no-default-features
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --release --all-targets --all-features -- --deny warnings
+
+      # 测试构建显式启用实体泄漏检测；Windows/macOS 允许受管窗口测试，
+      # Linux 在无显示服务器时由测试自身按契约跳过。`gpui_visual_tests`
+      # 渲染整套场景且需要额外字体/基线设施，上游也只由每日 Visual 工作流运行，
+      # 常规 CI 按上游 test-packages 契约明确排除它。 / Test builds explicitly
+      # enable entity-leak detection; Windows/macOS permit managed-window tests,
+      # while Linux tests skip themselves by contract without a display server.
+      # `gpui_visual_tests` renders the whole scene catalog and needs extra
+      # font/baseline infrastructure; upstream runs it only in the daily Visual
+      # workflow, so regular CI explicitly excludes it under the same contract
+      # as upstream's test-packages selection.
+      # 示例程序的编译已经由 Clippy `--all-targets` 覆盖；测试阶段不在五个
+      # 平台重复链接它们，以降低内存与时间峰值。文档测试需单独选择，否则显式
+      # 目标选择不会运行 doctest。 / Example compilation is already covered by
+      # Clippy's `--all-targets`; the test phase does not link them again on five
+      # platforms, reducing memory and time peaks. Documentation tests are
+      # selected separately because explicit target selection otherwise skips
+      # doctests.
+      - name: Test workspace targets
+        shell: bash
+        env:
+          GPUI_LEAK_DETECTION: '1'
+          GPUI_TEST_WINDOW_MANAGER: ${{ matrix.window_manager }}
+          RUST_LOG: info
+        run: cargo nextest run --locked --workspace --exclude gpui_visual_tests --lib --bins --tests --no-fail-fast --no-tests=warn
+
+      - name: Test documentation examples
+        env:
+          GPUI_LEAK_DETECTION: '1'
+        run: cargo test --locked --workspace --exclude gpui_visual_tests --doc --no-fail-fast
+
+      # 常规工作区测试在无显示服务器时会跳过窗口集成；这里补跑私有 compositor
+      # 中的真实 X11/Wayland 窗口、生命周期、输入与剪贴板契约。 / Regular
+      # workspace tests skip window integration without a display server; these
+      # steps additionally exercise real X11/Wayland window, lifecycle, input
+      # and clipboard contracts inside private compositors.
+      - name: Test X11 window integration
+        if: runner.os == 'Linux'
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: bash .github/scripts/linux-window-tests.sh x11
+
+      - name: Test Wayland window integration
+        if: runner.os == 'Linux'
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: bash .github/scripts/linux-window-tests.sh wayland
+
+      # GitHub-hosted Windows runner 的一次性桌面可安全执行真实剪贴板回环。
+      # / The disposable desktop of GitHub-hosted Windows runners can safely
+      # exercise real clipboard round trips.
+      - name: Test isolated Windows clipboard
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        env:
+          GPUI_LEAK_DETECTION: '1'
+          GPUI_TEST_RUNNER: ${{ runner.environment }}
+        run: cargo test --locked -p gpui_platform_windows --lib isolated_clipboard_round_trips -- --ignored
+
+  # 聚合结果为单一分支保护检查；矩阵任一腿失败都会使本 job 失败。 /
+  # Aggregate the result into one branch-protection check; any failing matrix
+  # leg fails this job.
+  ci-pass:
+    name: CI pass
+    if: always()
+    needs: [quality, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all jobs to pass
+        env:
+          RESULTS: '${{ toJSON(needs) }}'
+        run: |
+          jq 'map_values(.result)' <<< "$RESULTS"
+          jq -e '.quality.result == "success" and .native.result == "success"' <<< "$RESULTS" > /dev/null

@@ -1,0 +1,1 @@
+gpui_platform_windows, gpui_renderer_d3d11: Re-arm D3D11 device invalidation when renderer recovery fails, so a driver reset, GPU removal or driver update is retried on later frames instead of panicking in the window procedure or terminating the vsync worker.
