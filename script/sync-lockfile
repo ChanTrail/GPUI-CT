@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# 从仓库根 `Cargo.lock` 生成独立工作区的锁定文件。Web 画廊等独立工作区
+# 通过 path 依赖复用 GPUI crate，因此应与根工作区共享同一套依赖版本；生成
+# 后的锁定文件不提交，而是在 CI/本地构建前按本脚本重新派生。若独立工作区
+# 需要根锁定文件没有记录的版本，本脚本会失败，避免 Cargo 静默选择未锁定
+# 版本。 / Derive the lockfile of a standalone workspace from the repository
+# root `Cargo.lock`. Standalone workspaces such as the web gallery reuse GPUI
+# crates through path dependencies, so they should share the root workspace's
+# dependency versions. Their generated lockfiles are not committed; this script
+# derives them before CI/local builds. It fails when the standalone workspace
+# needs a version not recorded by the root lockfile, preventing Cargo from
+# silently selecting an unlocked version.
+#
+# Params：
+# - `$1`（string）：独立工作区目录 / path to the standalone workspace directory
+
+set -euo pipefail
+
+if [[ $# -ne 1 ]]; then
+  echo "usage: $0 <workspace directory>" >&2
+  exit 2
+fi
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+workspace="$(cd "$1" && pwd -P)"
+
+cp "$root/Cargo.lock" "$workspace/Cargo.lock"
+# 在独立工作区中运行，让 rustup 使用该工作区自己的 toolchain；解析过程会
+# 删除未使用包。 / Run inside the standalone workspace so rustup selects its
+# own toolchain; resolution rewrites the lockfile without unused packages.
+(cd "$workspace" && cargo metadata --format-version 1 > /dev/null)
+
+# 提取锁定文件中的包名、版本与来源三元组。 / Extract package name, version
+# and source triples from a lockfile.
+#
+# Params：
+# - `$1`（string）：Cargo 锁定文件路径 / path to a Cargo lockfile
+packages() {
+  awk '
+    /^\[\[package\]\]/ { name = ""; source = "" }
+    /^name = / { name = $3 }
+    /^version = / { version = $3 }
+    /^source = / { source = $3 }
+    /^$/ && name != "" { print name, version, source; name = "" }
+    END { if (name != "") print name, version, source }
+  ' "$1" | sort -u
+}
+
+# 没有 source 的包是工作区自身成员，不可能出现在根锁定文件中；其余包必须
+# 已由根锁定文件固定。 / Packages without a source are the workspace's own
+# members and cannot appear in the root lockfile; every other package must
+# already be pinned there.
+unpinned="$(comm -13 <(packages "$root/Cargo.lock") <(packages "$workspace/Cargo.lock") |
+  awk 'NF > 2' || true)"
+if [[ -n "$unpinned" ]]; then
+  echo "$workspace needs packages that the root Cargo.lock doesn't pin:" >&2
+  echo "$unpinned" >&2
+  echo "Depend on them from a root workspace crate so the root Cargo.lock records their versions." >&2
+  exit 1
+fi

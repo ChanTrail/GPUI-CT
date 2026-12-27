@@ -39,23 +39,23 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.101.0
           components: rustfmt, clippy
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 22.24.0
 
       - name: Install Linux system dependencies
         run: |
@@ -149,18 +149,18 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.101.0
           components: rustfmt, clippy
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       # GPUI 的上游测试契约以 nextest 的进程隔离为前提；桌面平台的窗口与
       # 实体泄漏测试尤其不能共用同一测试进程。 / GPUI's upstream test
@@ -301,13 +301,177 @@ jobs:
           GPUI_TEST_RUNNER: ${{ runner.environment }}
         run: cargo test --locked -p gpui_platform_windows --lib isolated_clipboard_round_trips -- --ignored
 
+  # WebAssembly 是 GPUI 的一等目标：stable 单线程检查守住无原子构建契约，
+  # Trunk/Chromium 冒烟则覆盖画廊实际使用的 nightly atomic/shared-memory
+  # 构建、wasm-bindgen 装载、worker 队列、HTTP client、Canvas 字体回退与
+  # waker 生命周期。 / WebAssembly is a first-class GPUI target: the stable
+  # single-threaded check guards the non-atomic build contract, while the
+  # Trunk/Chromium smoke covers the nightly atomic/shared-memory build used by
+  # the real gallery, wasm-bindgen loading, the worker queue, HTTP client,
+  # Canvas font fallback and waker lifecycle.
+  web:
+    name: WebAssembly
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.101.0
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.23.0
+
+      # 画廊是独立 workspace，target 不在仓库根 target 下；缓存 Cargo 依赖
+      # 产物，避免每次重复构建 std/依赖图。Trunk 工具在 offline 模式下运行，
+      # 不依赖其用户缓存目录。 / The gallery is a standalone workspace whose
+      # target directory is outside the repository-root target; cache Cargo
+      # dependency artifacts to avoid rebuilding std and the dependency graph
+      # on every run. Trunk tools run in offline mode and do not rely on their
+      # user cache directory.
+      - name: Cache the gallery build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            crates/gpui_platform_web/examples/hello_web/target
+          key: wasm-gallery-v2-${{ hashFiles('Cargo.lock', 'crates/gpui_platform_web/examples/hello_web/.cargo/config.toml', 'crates/gpui_platform_web/examples/hello_web/Cargo.toml', 'crates/gpui_platform_web/examples/hello_web/rust-toolchain.toml') }}
+          # 优先复用同一锁定依赖图的 target；工具链变化时旧 target 只能作为
+          # 兜底，避免把不兼容 rustc/build-std 产物当作精确命中。 / Prefer
+          # reusing a target directory with the same locked dependency graph;
+          # a toolchain-change fallback must not masquerade as an exact hit for
+          # incompatible rustc/build-std artifacts.
+          restore-keys: |
+            wasm-gallery-v2-${{ hashFiles('Cargo.lock') }}-
+            wasm-gallery-v2-
+
+      # 上游明确保证关闭 multithreaded 后 web 后端可在 stable 构建；同时检查
+      # 平台门面，防止只在内部 crate 上守护该契约。 / Upstream explicitly
+      # guarantees that the web backend builds on stable with multithreaded
+      # disabled; also check the platform facade so the contract is not guarded
+      # only on the internal crate.
+      - name: Check single-threaded Wasm on the stable toolchain
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo check --locked -p gpui_platform_web --no-default-features --target wasm32-unknown-unknown
+          cargo check --locked -p gpui_platform --no-default-features --target wasm32-unknown-unknown
+
+      # atomic/shared-memory 画廊使用独立 workspace 钉住的 nightly 与
+      # build-std。显式按该目录的 rust-toolchain.toml 安装并打印实际工具链，
+      # 避免依赖 rustup shim 的隐式安装行为，也避免首次构建在错误工具链上
+      # 启动。 / The atomic/shared-memory gallery uses the nightly and
+      # build-std configuration pinned by its standalone workspace. Install it
+      # explicitly from that directory's rust-toolchain.toml and print the
+      # active toolchain, avoiding reliance on implicit rustup-shim installs or
+      # a first build accidentally starting on the wrong toolchain.
+      - name: Install the gallery nightly toolchain
+        working-directory: crates/gpui_platform_web/examples/hello_web
+        run: |
+          rustup toolchain install --no-self-update
+          rustup show active-toolchain
+          rustc --version
+
+      # 固定下载带哈希的 Trunk、wasm-bindgen CLI 与 Chrome for Testing，避免
+      # 浏览器/构建器/胶水生成器版本随时间漂移；GTK/NSS/字体包是 headless
+      # Chromium 与 emoji 字体回退的运行前提。 / Download hash-pinned Trunk,
+      # wasm-bindgen CLI and Chrome for Testing builds so browser/builder/glue
+      # versions do not drift; the GTK/NSS/font packages are required by
+      # headless Chromium and the emoji font fallback.
+      - name: Install Trunk, wasm-bindgen and Chromium
+        env:
+          TRUNK_VERSION: '0.21.14'
+          TRUNK_SHA256: f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b
+          WASM_BINDGEN_VERSION: '0.2.130'
+          WASM_BINDGEN_SHA256: 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
+          CHROME_VERSION: '158.0.8127.88'
+          CHROME_SHA256: 59e3b43f8b3aaa292238fbdcfb36a93127debd53e212510dcdc2cc8812b4b57e
+        run: |
+          for attempt in 1 2 3; do
+            if sudo apt-get update; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "apt-get update failed after $attempt attempts" >&2
+              exit 1
+            fi
+            echo "apt-get update failed (attempt $attempt), retrying in 30s..."
+            sleep 30
+          done
+          sudo apt-get install -y --no-install-recommends \
+            libasound2 libatk-bridge2.0-0 libcups2 libgbm1 libgtk-3-0 libnss3 \
+            libvulkan1 libx11-xcb1 libxcomposite1 libxdamage1 libxfixes3 \
+            libxrandr2 libxss1 libxtst6 fonts-noto-color-emoji unzip
+          tools="$RUNNER_TEMP/gpui-web-tools"
+          mkdir -p "$tools"
+          cd "$tools"
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --output trunk.tar.gz \
+            "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$TRUNK_SHA256  trunk.tar.gz" | sha256sum --check
+          tar -xzf trunk.tar.gz
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --output wasm-bindgen.tar.gz \
+            "https://github.com/rustwasm/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          echo "$WASM_BINDGEN_SHA256  wasm-bindgen.tar.gz" | sha256sum --check
+          tar -xzf wasm-bindgen.tar.gz
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --output chrome.zip \
+            "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-linux64.zip"
+          echo "$CHROME_SHA256  chrome.zip" | sha256sum --check
+          unzip -q chrome.zip
+          wasm_bindgen_dir="$tools/wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl"
+          ./trunk --version
+          "$wasm_bindgen_dir/wasm-bindgen" --version
+          ./chrome-linux64/chrome --version
+          echo "$tools" >> "$GITHUB_PATH"
+          echo "$wasm_bindgen_dir" >> "$GITHUB_PATH"
+          echo "TRUNK_TOOLS_WASM_BINDGEN=$WASM_BINDGEN_VERSION" >> "$GITHUB_ENV"
+          echo "CHROME_BINARY=$tools/chrome-linux64/chrome" >> "$GITHUB_ENV"
+
+      # 画廊使用 build-std。全新 rustup 安装会让 rust-src 时间戳新于缓存
+      # 构建物，导致 std 及依赖全部重建；只有摘要一致时才把 rust-src 时间戳
+      # 对齐到缓存记录。 / The gallery uses build-std. A fresh rustup install
+      # makes rust-src newer than cached build artifacts and causes std plus the
+      # dependency graph to rebuild; align rust-src timestamps with the cache
+      # record only when their digest is identical.
+      - name: Match rust-src timestamps to the cached gallery build
+        working-directory: crates/gpui_platform_web/examples/hello_web
+        shell: bash
+        run: |
+          src="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
+          digest=$(tar -C "$src" --sort=name --mtime=@0 -cf - . | sha256sum)
+          stamp=target/rust-src.sha256
+          if [[ -f "$stamp" && "$(<"$stamp")" == "$digest" ]]; then
+            find "$src" -type f -exec touch -r "$stamp" {} +
+          else
+            mkdir -p target
+            echo "$digest" > "$stamp"
+          fi
+
+      - name: Build atomic Wasm and run browser tests
+        run: bash .github/scripts/web-browser-smoke.sh
+
+      - name: Upload browser diagnostics
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gpui-browser-diagnostics
+          retention-days: 7
+          path: target/ci-web/
+
   # 聚合结果为单一分支保护检查；矩阵任一腿失败都会使本 job 失败。 /
   # Aggregate the result into one branch-protection check; any failing matrix
   # leg fails this job.
   ci-pass:
     name: CI pass
     if: always()
-    needs: [quality, native]
+    needs: [quality, native, web]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -316,4 +480,4 @@ jobs:
           RESULTS: '${{ toJSON(needs) }}'
         run: |
           jq 'map_values(.result)' <<< "$RESULTS"
-          jq -e '.quality.result == "success" and .native.result == "success"' <<< "$RESULTS" > /dev/null
+          jq -e '.quality.result == "success" and .native.result == "success" and .web.result == "success"' <<< "$RESULTS" > /dev/null

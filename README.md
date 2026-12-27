@@ -51,7 +51,7 @@ ChanTrail 的 GPUI 修改版 —— 上游 [zed-industries/gpui](https://github.
 
 ## 持续集成
 
-GitHub Actions `CI` 使用 Rust 1.101.0 在五类本家桌面 runner（Windows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64）执行锁定编译、release 模式 Clippy 与测试；常规工作区测试使用 `cargo-nextest` 进程隔离，Windows/macOS runner 固定到上游真实测试的主版本以避免 `latest` 静默迁移。常规测试按上游契约排除 `gpui_visual_tests`（其每日视觉基线设施未在本仓库恢复）。Linux 额外隔离检查 X11/Wayland 后端，并在私有 Xvfb/Openbox 与 headless Sway 中运行真实窗口集成测试；Windows 额外检查无默认特性配置与真实剪贴板回环。Ubuntu 质量门统一执行 rustfmt、`bench-support`/`test-support` 特性边界核验、警告即错误的 API 文档构建，以及 release-note fragment 校验和单元测试。仓库根部 `rust-toolchain.toml` 与 CI 使用同一版本；`CI pass` 聚合 job 可作为分支保护的唯一必填检查。
+GitHub Actions `CI` 使用 Rust 1.101.0 在五类本家桌面 runner（Windows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64）执行锁定编译、release 模式 Clippy 与测试；常规工作区测试使用 `cargo-nextest` 进程隔离，Windows/macOS runner 固定到上游真实测试的主版本以避免 `latest` 静默迁移。常规测试按上游契约排除 `gpui_visual_tests`（其每日视觉基线设施未在本仓库恢复）。Linux 额外隔离检查 X11/Wayland 后端，并在私有 Xvfb/Openbox 与 headless Sway 中运行真实窗口集成测试；Windows 额外检查无默认特性配置与真实剪贴板回环。WebAssembly job 在 stable 工具链上检查关闭 `multithreaded` 的 `wasm32-unknown-unknown` 构建，并使用固定哈希的 Trunk、wasm-bindgen CLI 与 Chrome for Testing 构建/运行 atomic shared-memory 画廊冒烟，覆盖 wasm-bindgen 装载、worker 队列、HTTP client、Canvas 字体回退与 waker 生命周期。Ubuntu 质量门统一执行 rustfmt、`bench-support`/`test-support` 特性边界核验、警告即错误的 API 文档构建，以及 release-note fragment 校验和单元测试。仓库根部 `rust-toolchain.toml` 与 CI 使用同一版本；`CI pass` 聚合 job 可作为分支保护的唯一必填检查。
 
 ## 同步上游
 

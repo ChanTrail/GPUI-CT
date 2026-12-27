@@ -60,6 +60,7 @@ explicitly retired.
 | 已退役 / retired | 逐后端命中测试空实现：新 `PlatformWindow::on_hit_test_window_control` trait 方法带默认 no-op，实现与类型系统契约由编译器集中约束，Linux/macOS/web/headless 不再需要空补丁。 / Per-backend hit-test no-op stubs: the new `PlatformWindow::on_hit_test_window_control` trait method has a default no-op, so Linux/macOS/web/headless no longer require individual empty patches and the contract is centrally enforced by the type system. |
 | 保持回退 / remains reverted | 相对圆角（CSS `border-radius: N%`）绘制期支持：旧分叉已整体回退；语义改由应用构建期按标准控件高度换算为绝对像素。GPUI-CT 继续不携带该补丁。 / Paint-time relative corner radii (CSS `border-radius: N%`): the old fork fully reverted this patch; its semantics are instead converted by the application at build time into absolute pixels using the standard control height. GPUI-CT continues not to carry it. |
 | 已新增 / added | Rust 1.100+ rustdoc/Clippy 兼容组（`crates/gpui_macros/src/gpui_macros.rs`、`crates/bench_metrics/src/bench_metrics.rs`、`crates/gpui/src/elements/text.rs`、`elements/interactivity.rs`、`elements/list.rs`、`platform.rs`、`window.rs` 与 `crates/gpui_renderer_d3d11/src/directx_renderer.rs`）：把宏与外部文档链接改成新版 rustdoc 可解析的形式，公开文档不再链接私有、特性门控或平台门控不可见的项目（包括 Windows 专有 `win32` 模块在 Linux 文档目标下的提及），并让 Linux 专有解析 API 的提及跨平台可文档化；同时清理新版 Clippy 指出的冗余 `clone`/`into` 与嵌套 `Ok(...?)` 返回。仅修正文档链接、措辞与无副作用 lint，不改变运行行为。 / Rust 1.100+ rustdoc/Clippy compatibility group (`crates/gpui_macros/src/gpui_macros.rs`, `crates/bench_metrics/src/bench_metrics.rs`, `crates/gpui/src/elements/text.rs`, `elements/interactivity.rs`, `elements/list.rs`, `platform.rs`, `window.rs` and `crates/gpui_renderer_d3d11/src/directx_renderer.rs`): convert macro and external documentation links into forms accepted by current rustdoc, stop linking public documentation to private, feature-gated or platform-gated invisible items (including the mention of the Windows-only `win32` module when documenting for Linux), make the mention of the Linux-only parsing API documentable on every host, and remove redundant `clone`/`into` calls plus nested `Ok(...?)` returns reported by current Clippy. This only repairs documentation links, wording and side-effect-free lints without changing runtime behavior. |
+| 已新增 / added | Web 画廊 `build-std` 配置规范化（`crates/gpui_platform_web/examples/hello_web/.cargo/config.toml`）：`["std,panic_abort"]` 改为两个数组元素 `["std", "panic_abort"]`，按 Cargo 文档明确表达 build-std crate 列表，避免依赖配置数组到逗号参数转换的非规范行为；不改变启用的 std crate 集合。 / Web gallery `build-std` configuration normalization (`crates/gpui_platform_web/examples/hello_web/.cargo/config.toml`): change `["std,panic_abort"]` into the two array elements `["std", "panic_abort"]`, explicitly expressing the build-std crate list in Cargo's documented form instead of relying on noncanonical config-array-to-comma-argument conversion; the enabled std crates are unchanged. |
 
 ## 验证记录 / Verification record
 
@@ -90,7 +91,11 @@ The Rust 1.101.0 and rebuilt-CI verification below ran on the local Windows x86_
 - `RUSTDOCFLAGS='-D warnings' cargo +1.101.0 doc --locked --workspace --no-deps`：通过 / passed.
 - `node script/release-notes check`：346 个 fragment 通过；`node --test script/lib/release-notes.test.mjs`：8 项通过 / 346 fragments passed; the release-notes unit suite passed 8 tests.
 - `cargo +1.101.0 check --locked -p gpui_renderer_metal --all-targets --target aarch64-apple-darwin`：通过，覆盖 Metal atlas 分配前校验测试的 macOS 编译 / passed, covering macOS compilation of the Metal atlas pre-allocation validation test.
-- `actionlint` v1.7.12 校验 `.github/workflows/ci.yml` 通过；`bash -n .github/scripts/linux-window-tests.sh` 通过 / actionlint v1.7.12 passed for `.github/workflows/ci.yml`; the Linux window-test script passed Bash syntax validation.
+- `actionlint` v1.7.12 校验 `.github/workflows/ci.yml` 通过；`bash -n .github/scripts/linux-window-tests.sh`、`.github/scripts/web-browser-smoke.sh` 与 `script/sync-lockfile` 通过 / actionlint v1.7.12 passed for `.github/workflows/ci.yml`; the Linux window-test script, WebAssembly browser-smoke script and lockfile-sync script passed Bash syntax validation.
+- `cargo +1.101.0 check --locked -p gpui_platform_web --no-default-features --target wasm32-unknown-unknown` 与 `cargo +1.101.0 check --locked -p gpui_platform --no-default-features --target wasm32-unknown-unknown`：通过，覆盖 stable 单线程 Wasm 契约 / both passed, covering the stable single-threaded Wasm contract.
+- `script/sync-lockfile crates/gpui_platform_web/examples/hello_web` 后，`cargo +nightly-2026-11-30 build --locked --target wasm32-unknown-unknown --bins`：通过，覆盖画廊 atomic/shared-memory 构建 / after deriving the gallery lockfile, the nightly atomic/shared-memory gallery build passed for all bins.
+- 本机以 Trunk 0.21.14 offline 模式、动态端口与 wasm-bindgen 0.2.130 实证裁剪后的画廊可被服务：HTTP 200、`Cross-Origin-Embedder-Policy: require-corp`、`Cross-Origin-Opener-Policy: same-origin`，并生成 input/font-fallback/queue/http-client/waker 五组 wasm-bindgen 产物 / locally verified with Trunk 0.21.14 offline mode, a dynamic port and wasm-bindgen 0.2.130 that the pruned gallery serves HTTP 200 with `Cross-Origin-Embedder-Policy: require-corp` and `Cross-Origin-Opener-Policy: same-origin`, and produces the input, font-fallback, queue, HTTP-client and waker wasm-bindgen artifacts.
+- 本机 Chrome 159 对同一服务执行浏览器测试：worker 队列 8 workers × 128 rounds × 4096 items 通过，waker 生命周期 256 次投递与 listener 清理通过；HTTP client 的 8 个 worker 响应、3 个中止请求、超时与 dropped-request abort 通过；Canvas emoji/变体/ZWJ/CJK/阿拉伯语策略、剪贴板镜像、焦点外光标与截图诊断路径通过。Linux + Chrome for Testing 158 的最终组合仍由 CI runner 实证 / the local Chrome 159 browser tests against the same server passed the worker queue (8 workers × 128 rounds × 4096 items), waker lifecycle (256 deliveries and listener cleanup), HTTP client (8 worker responses, 3 aborted requests, timeouts and dropped-request aborts), and Canvas fallback checks (emoji, variation selectors, ZWJ, CJK/Arabic policy, clipboard mirror, unfocused cursor and screenshot diagnostics). The final Linux + Chrome for Testing 158 combination remains validated by CI runners.
 
 ## 更新方法 / Updating
 
@@ -125,7 +130,7 @@ removal must be repeated after every update):
 
 | 路径 / Path | 删除理由 / Removal rationale |
 |-------------|------------------------------|
-| `.github/` | 上游 zed 的 CI workflows、PR 模板与 actions——下游不使用 zed 的 CI 基础设施；当前 `.github/workflows/ci.yml` 与 `.github/scripts/linux-window-tests.sh` 是 GPUI-CT 刻意重建的最小质量门及 Linux 窗口测试入口，不属于应删除的上游设施 / upstream zed's CI workflows, PR template and actions — downstream does not use zed's CI infrastructure; the current `.github/workflows/ci.yml` and `.github/scripts/linux-window-tests.sh` are GPUI-CT's deliberately rebuilt minimal quality gate and Linux window-test entry point, not removable upstream facilities |
+| `.github/` | 上游 zed 的 CI workflows、PR 模板与 actions——下游不使用 zed 的 CI 基础设施；当前 `.github/workflows/ci.yml`、`.github/scripts/linux-window-tests.sh` 与 `.github/scripts/web-browser-smoke.sh` 是 GPUI-CT 刻意重建/保留的最小质量门、Linux 窗口测试入口与 WebAssembly 浏览器冒烟入口，不属于应删除的上游设施 / upstream zed's CI workflows, PR template and actions — downstream does not use zed's CI infrastructure; the current `.github/workflows/ci.yml`, `.github/scripts/linux-window-tests.sh` and `.github/scripts/web-browser-smoke.sh` are GPUI-CT's deliberately rebuilt/kept minimal quality gate, Linux window-test entry point and WebAssembly browser-smoke entry point, not removable upstream facilities |
 | `website/` | gpui 宣传网站（astro 项目），与库无关 / the gpui promotional website (an astro project), unrelated to the library |
 | `docs/`（保留 `docs/src/reference/`） | 上游设计/概念/教程文档，在线可查；`docs/src/reference/` 保留是因为 `migrations.md` 是 release-notes 体系的 fragment 聚合写入目标 / upstream design/concept/tutorial documents, available online; `docs/src/reference/` stays because `migrations.md` is the fragment-aggregation write target of the release-notes system |
 | `.agents/`、`.claude/` | 上游 AI 代理工作流技能（gpui-bench/merge/pr-review 等 zed 流程） / upstream AI-agent workflow skills (zed-specific processes) |
@@ -133,7 +138,7 @@ removal must be repeated after every update):
 | `.config/` | nextest/typos 上游 CI 配置（本地验证使用 cargo test） / nextest/typos upstream CI configuration (local verification uses cargo test) |
 | `.cargo/ci-config.toml` | CI 专用配置；`.cargo/config.toml` 保留（macOS 部署目标是跨平台编译正确性要件） / CI-only configuration; `.cargo/config.toml` stays (the macOS deployment target is a cross-platform compilation correctness requirement) |
 | `CODE_OF_CONDUCT.md`、`CONTRIBUTING.md`、`RELEASING.md` | 上游社区治理与 zed 内部发布流程 / upstream community governance and zed-internal release process |
-| `script/check-licenses`、`check-todos`、`gpui-bench-compare`、`setup-sccache*`、`sync-lockfile`、`licenses/` | 上游 CI 配套脚本；`script/release-notes` 与 `script/lib/` 保留（补丁 fragment 校验体系） / upstream CI companion scripts; `script/release-notes` and `script/lib/` stay (the patch-fragment check system) |
+| `script/check-licenses`、`check-todos`、`gpui-bench-compare`、`setup-sccache*`、`licenses/` | 上游 CI 配套脚本；`script/release-notes` 与 `script/lib/` 保留（补丁 fragment 校验体系），`script/sync-lockfile` 也保留（Web 画廊独立工作区的锁定文件派生前提） / upstream CI companion scripts; `script/release-notes` and `script/lib/` stay (the patch-fragment check system), and `script/sync-lockfile` also stays (it derives the web gallery standalone workspace's lockfile) |
 
 刻意保留的非显然项 / Deliberately kept non-obvious items:
 
@@ -145,6 +150,11 @@ removal must be repeated after every update):
   this file's updating procedure for its regression-test-first discipline
 - `RELEASE_NOTES.md` 与 `docs/src/reference/`：`script/release-notes`
   的读取/聚合目标 / the read/aggregation targets of `script/release-notes`
+- `script/sync-lockfile`：`crates/gpui_platform_web/examples/hello_web`
+  是不提交自身 `Cargo.lock` 的独立工作区；WebAssembly CI 必须从根锁定文件
+  派生同一依赖图后才能使用 `--locked` 构建 / the web gallery is a standalone
+  workspace that does not commit its own `Cargo.lock`; WebAssembly CI must derive
+  the same dependency graph from the root lockfile before building with `--locked`
 - `release_notes/` 全部 fragment：GPUI-CT 自有补丁条目与上游在途条目
   混杂且无机械可分前缀，整体保留并随同步自然更替 / all fragments —
   GPUI-CT's own patch entries are intermixed with upstream pending entries

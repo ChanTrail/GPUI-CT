@@ -11,4 +11,8 @@ rustflags = [
 ]
 
 [unstable]
-build-std = ["std,panic_abort"]
+# GPUI-CT 补丁 / GPUI-CT patch：按 Cargo 文档把 std 与 panic_abort
+# 写成独立数组元素，避免依赖逗号拼接配置的非规范解释。 / Write std
+# and panic_abort as separate array elements per Cargo documentation instead
+# of relying on noncanonical comma-joined config interpretation.
+build-std = ["std", "panic_abort"]
